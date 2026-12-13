@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
   CalendarDays,
+  CheckCircle2,
 } from "lucide-react";
 
 import { supabase } from "../../lib/supabase";
@@ -47,16 +48,26 @@ type EventForm = {
   end_time: string;
   capacity: string;
 };
+
 type VolunteerRegistration = {
   id: string;
   event_id: string;
   volunteer_id: string;
   status: "registered" | "cancelled";
 };
+
 type VolunteerProfile = {
   id: string;
   full_name: string;
 };
+
+type AttendanceRecord = {
+  id: string;
+  registration_id: string;
+  hours: number;
+  marked_at: string;
+};
+
 const emptyForm: EventForm = {
   title: "",
   description: "",
@@ -81,14 +92,19 @@ function OrganizerDashboard({
   const [registrations, setRegistrations] = useState<VolunteerRegistration[]>(
     [],
   );
-
   const [volunteerProfiles, setVolunteerProfiles] = useState<
     VolunteerProfile[]
   >([]);
-
+  const [attendanceByRegId, setAttendanceByRegId] = useState<
+    Record<string, AttendanceRecord>
+  >({});
+  const [hoursInputs, setHoursInputs] = useState<Record<string, string>>({});
+  const [savingAttendanceId, setSavingAttendanceId] = useState<string | null>(
+    null,
+  );
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
-
   const [loadingRegistrations, setLoadingRegistrations] = useState(false);
+
   const today = new Date();
   const todayString = [
     today.getFullYear(),
@@ -97,8 +113,6 @@ function OrganizerDashboard({
   ].join("-");
 
   const loadEvents = useCallback(async () => {
-    setLoading(true);
-
     const { data, error } = await supabase
       .from("events")
       .select("*")
@@ -113,7 +127,13 @@ function OrganizerDashboard({
 
     setLoading(false);
   }, [organization.id]);
+
   async function loadEventVolunteers(eventId: string) {
+    setExpandedEventId(eventId);
+    setRegistrations([]);
+    setVolunteerProfiles([]);
+    setAttendanceByRegId({});
+    setHoursInputs({});
     setLoadingRegistrations(true);
     setMessage("");
 
@@ -135,14 +155,15 @@ function OrganizerDashboard({
     setRegistrations(loadedRegistrations);
 
     if (loadedRegistrations.length === 0) {
-      setVolunteerProfiles([]);
-      setExpandedEventId(eventId);
       setLoadingRegistrations(false);
       return;
     }
 
     const volunteerIds = loadedRegistrations.map(
       (registration) => registration.volunteer_id,
+    );
+    const registrationIds = loadedRegistrations.map(
+      (registration) => registration.id,
     );
 
     const { data: profileData, error: profileError } = await supabase
@@ -156,13 +177,91 @@ function OrganizerDashboard({
       return;
     }
 
+    const { data: attendanceData, error: attendanceError } = await supabase
+      .from("attendance")
+      .select("id, registration_id, hours, marked_at")
+      .in("registration_id", registrationIds);
+
+    if (attendanceError) {
+      setMessage(attendanceError.message);
+    } else {
+      const attendanceMap: Record<string, AttendanceRecord> = {};
+      const initialHours: Record<string, string> = {};
+
+      for (const record of (attendanceData ?? []) as AttendanceRecord[]) {
+        attendanceMap[record.registration_id] = record;
+        initialHours[record.registration_id] = String(record.hours);
+      }
+
+      setAttendanceByRegId(attendanceMap);
+      setHoursInputs(initialHours);
+    }
+
     setVolunteerProfiles(profileData ?? []);
-    setExpandedEventId(eventId);
     setLoadingRegistrations(false);
   }
 
+  async function saveAttendance(registrationId: string, eventId: string) {
+    const rawHours = hoursInputs[registrationId] ?? "";
+    const parsedHours = Number(rawHours);
+
+    if (!Number.isFinite(parsedHours) || parsedHours <= 0 || parsedHours > 24) {
+      setMessage("Enter valid volunteer hours (greater than 0 and up to 24).");
+      return;
+    }
+
+    setSavingAttendanceId(registrationId);
+    setMessage("");
+
+    const existing = attendanceByRegId[registrationId];
+
+    if (existing) {
+      const { error } = await supabase
+        .from("attendance")
+        .update({ hours: parsedHours })
+        .eq("id", existing.id);
+
+      if (error) {
+        setMessage(error.message);
+        setSavingAttendanceId(null);
+        return;
+      }
+
+      setMessage("Volunteer hours updated.");
+    } else {
+      const { data: userData } = await supabase.auth.getUser();
+
+      if (!userData.user) {
+        setMessage("Please sign in again.");
+        setSavingAttendanceId(null);
+        return;
+      }
+
+      const { error } = await supabase.from("attendance").insert({
+        registration_id: registrationId,
+        marked_by: userData.user.id,
+        hours: parsedHours,
+      });
+
+      if (error) {
+        setMessage(error.message);
+        setSavingAttendanceId(null);
+        return;
+      }
+
+      setMessage("Attendance marked.");
+    }
+
+    setSavingAttendanceId(null);
+    await loadEventVolunteers(eventId);
+  }
+
   useEffect(() => {
-    loadEvents();
+    const timeoutId = window.setTimeout(() => {
+      void loadEvents();
+    }, 0);
+
+    return () => window.clearTimeout(timeoutId);
   }, [loadEvents]);
 
   function updateForm(field: keyof EventForm, value: string) {
@@ -607,6 +706,7 @@ function OrganizerDashboard({
                         const profile = volunteerProfiles.find(
                           (item) => item.id === registration.volunteer_id,
                         );
+                        const attendance = attendanceByRegId[registration.id];
 
                         return (
                           <div
@@ -617,12 +717,52 @@ function OrganizerDashboard({
                               <strong>
                                 {profile?.full_name || "Name unavailable"}
                               </strong>
-                              <p>Volunteer</p>
+                              <p>
+                                {attendance ? (
+                                  <span className="attendance-badge">
+                                    <CheckCircle2 size={13} />
+                                    Attended • {attendance.hours} hrs
+                                  </span>
+                                ) : (
+                                  "Registered"
+                                )}
+                              </p>
                             </div>
 
-                            <span className="event-status status-published">
-                              Registered
-                            </span>
+                            <div className="organizer-attendance-controls">
+                              <input
+                                type="number"
+                                min="0.5"
+                                max="24"
+                                step="0.5"
+                                placeholder="Hours"
+                                aria-label={`Hours for ${profile?.full_name || "volunteer"}`}
+                                value={hoursInputs[registration.id] ?? ""}
+                                onChange={(e) =>
+                                  setHoursInputs((current) => ({
+                                    ...current,
+                                    [registration.id]: e.target.value,
+                                  }))
+                                }
+                              />
+
+                              <button
+                                type="button"
+                                className="submit-button"
+                                disabled={
+                                  savingAttendanceId === registration.id
+                                }
+                                onClick={() =>
+                                  saveAttendance(registration.id, event.id)
+                                }
+                              >
+                                {savingAttendanceId === registration.id
+                                  ? "Saving..."
+                                  : attendance
+                                    ? "Update Hours"
+                                    : "Mark Attendance"}
+                              </button>
+                            </div>
                           </div>
                         );
                       })
@@ -650,6 +790,8 @@ function OrganizerDashboard({
                           setExpandedEventId(null);
                           setRegistrations([]);
                           setVolunteerProfiles([]);
+                          setAttendanceByRegId({});
+                          setHoursInputs({});
                         } else {
                           loadEventVolunteers(event.id);
                         }

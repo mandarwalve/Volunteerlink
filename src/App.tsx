@@ -8,11 +8,13 @@ import {
   Settings as SettingsIcon,
   LogOut,
   ChevronDown,
+  History,
 } from "lucide-react";
 
 import { supabase } from "./lib/supabase";
 import Settings from "./pages/Settings";
 import VolunteerDashboard from "./pages/volunteer/VolunteerDashboard";
+import VolunteerHistory from "./pages/volunteer/VolunteerHistory";
 import OrganizerSpace from "./pages/organizer/OrganizerSpace";
 import "./App.css";
 
@@ -865,6 +867,13 @@ function AuthenticatedApp({
 
             {menuOpen && (
               <div className="profile-dropdown">
+                {role === "volunteer" && (
+                  <Link to="/history" onClick={() => setMenuOpen(false)}>
+                    <History size={17} />
+                    My History
+                  </Link>
+                )}
+
                 <Link to="/settings" onClick={() => setMenuOpen(false)}>
                   <SettingsIcon size={17} />
                   Settings
@@ -892,6 +901,17 @@ function AuthenticatedApp({
                 defaultEmail={user.email}
                 displayName={displayName}
               />
+            )
+          }
+        />
+
+        <Route
+          path="/history"
+          element={
+            role === "volunteer" ? (
+              <VolunteerHistory />
+            ) : (
+              <Navigate to="/" replace />
             )
           }
         />

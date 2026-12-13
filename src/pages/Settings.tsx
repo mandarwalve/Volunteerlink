@@ -1,48 +1,82 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
-import {
-  UserRound,
-  Lock,
-  Languages,
-  Pencil,
-  Save,
-  X,
-  LoaderCircle,
-} from "lucide-react";
+import { UserRound, Lock, Pencil, Save, X, LoaderCircle } from "lucide-react";
 import "../App.css";
 
-type Language = "en" | "hi" | "mr";
+type Role = "volunteer" | "organizer";
+
+async function fetchSettingsProfile() {
+  const { data, error } = await supabase.auth.getUser();
+
+  if (error || !data.user) {
+    return {
+      fullName: "",
+      email: "",
+      role: null as Role | null,
+      errorMessage: "Unable to load your profile.",
+    };
+  }
+
+  const { data: profileData } = await supabase
+    .from("profiles")
+    .select("full_name, role")
+    .eq("id", data.user.id)
+    .single();
+
+  const resolvedRole: Role | null =
+    profileData?.role === "organizer" || profileData?.role === "volunteer"
+      ? profileData.role
+      : null;
+
+  return {
+    fullName:
+      profileData?.full_name || data.user.user_metadata?.full_name || "",
+    email: data.user.email || "",
+    role: resolvedRole,
+    errorMessage: "",
+  };
+}
 
 function Settings() {
-  const [language, setLanguage] = useState<Language>("en");
-
+  const [role, setRole] = useState<Role | null>(null);
+  const [savedName, setSavedName] = useState("");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<"success" | "error">(
     "success",
   );
 
   useEffect(() => {
-    async function loadProfile() {
-      const { data, error } = await supabase.auth.getUser();
+    let active = true;
 
-      if (error || !data.user) {
-        setMessage("Unable to load your profile.");
+    fetchSettingsProfile().then((result) => {
+      if (!active) return;
+
+      if (result.errorMessage) {
+        setMessage(result.errorMessage);
         setMessageType("error");
-        setLoading(false);
-        return;
+      } else {
+        setSavedName(result.fullName);
+        setFullName(result.fullName);
+        setEmail(result.email);
+        setRole(result.role);
       }
 
-      setFullName(data.user.user_metadata?.full_name || "");
-      setEmail(data.user.email || "");
       setLoading(false);
-    }
+    });
 
-    loadProfile();
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function handleSaveProfile(e: React.FormEvent<HTMLFormElement>) {
@@ -94,6 +128,7 @@ function Settings() {
         throw profileError;
       }
 
+      setSavedName(cleanName);
       setFullName(cleanName);
       setEditing(false);
       setMessage("Your profile has been updated successfully.");
@@ -105,6 +140,47 @@ function Settings() {
       setMessageType("error");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleChangePassword(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setMessage("");
+
+    const passwordRegex = /^[\x21-\x7E]{8,72}$/;
+
+    if (!passwordRegex.test(newPassword)) {
+      setMessage("Password must be 8–72 characters without spaces.");
+      setMessageType("error");
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setMessage("Passwords do not match.");
+      setMessageType("error");
+      return;
+    }
+
+    setSavingPassword(true);
+
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+
+      if (error) throw error;
+
+      setNewPassword("");
+      setConfirmPassword("");
+      setMessage("Password updated successfully.");
+      setMessageType("success");
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Unable to update password.",
+      );
+      setMessageType("error");
+    } finally {
+      setSavingPassword(false);
     }
   }
 
@@ -121,7 +197,7 @@ function Settings() {
       <header className="settings-heading">
         <p className="eyebrow">YOUR PREFERENCES</p>
         <h1>Settings</h1>
-        <p>Manage your profile and application preferences.</p>
+        <p>Manage your profile and account preferences.</p>
       </header>
 
       <section className="settings-card">
@@ -184,7 +260,7 @@ function Settings() {
                 type="button"
                 className="settings-cancel-button"
                 onClick={() => {
-                  setFullName(fullName);
+                  setFullName(savedName);
                   setEditing(false);
                   setMessage("");
                 }}
@@ -198,35 +274,58 @@ function Settings() {
         )}
       </section>
 
-      <section className="settings-card">
-        <div className="settings-card-title">
-          <Lock size={23} />
-          <div>
-            <h2>Change Password</h2>
-            <p>Keep your account secure.</p>
+      {role === "organizer" && (
+        <section className="settings-card">
+          <div className="settings-card-title">
+            <Lock size={23} />
+            <div>
+              <h2>Change Password</h2>
+              <p>Keep your organizer account secure.</p>
+            </div>
           </div>
-        </div>
-        <p>Password changing will be added here.</p>
-      </section>
 
-      <section className="settings-card">
-        <div className="settings-card-title">
-          <Languages size={23} />
-          <div>
-            <h2>Language</h2>
-            <p>Choose your preferred application language.</p>
-          </div>
-        </div>
+          <form className="profile-edit-form" onSubmit={handleChangePassword}>
+            <label>
+              New password
+              <input
+                type="password"
+                value={newPassword}
+                minLength={8}
+                maxLength={72}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+              />
+            </label>
 
-        <select
-          value={language}
-          onChange={(event) => setLanguage(event.target.value as Language)}
-        >
-          <option value="en">English</option>
-          <option value="hi">Hindi</option>
-          <option value="mr">Marathi</option>
-        </select>
-      </section>
+            <label>
+              Confirm new password
+              <input
+                type="password"
+                value={confirmPassword}
+                minLength={8}
+                maxLength={72}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+              />
+            </label>
+
+            <div className="settings-form-actions">
+              <button
+                type="submit"
+                className="settings-action-button"
+                disabled={savingPassword}
+              >
+                {savingPassword ? (
+                  <LoaderCircle size={16} />
+                ) : (
+                  <Save size={16} />
+                )}
+                {savingPassword ? "Updating..." : "Update Password"}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {message && (
         <p className={`settings-message ${messageType}`} role="status">

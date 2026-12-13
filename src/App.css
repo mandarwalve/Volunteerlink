@@ -1364,3 +1364,27 @@ body {
   color: var(--muted);
   font-size: 12px;
 }
+.organizer-attendance-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.organizer-attendance-controls input {
+  width: 84px;
+  padding: 8px 10px;
+  border: 1px solid rgba(46, 42, 34, 0.2);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.attendance-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--moss);
+  font-weight: 600;
+}
